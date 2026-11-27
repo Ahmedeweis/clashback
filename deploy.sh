@@ -21,10 +21,17 @@ EOF
 ssh "$SERVER" "mkdir -p $APP_DIR"
 tar --exclude=node_modules --exclude=.git --exclude=.env --exclude=data -czf - . | ssh "$SERVER" "tar -xzf - -C $APP_DIR"
 
-# 2) Server .env: token from local .env, listen on localhost only (Nginx in front)
-TOKEN=$(grep -E '^COC_API_TOKEN=' .env | cut -d= -f2- | tr -d '\r')
-printf 'PORT=5000\nHOST=127.0.0.1\nCOC_API_TOKEN=%s\nCORS_ORIGIN=\n' "$TOKEN" |
-  ssh "$SERVER" "cat > $APP_DIR/.env && chmod 600 $APP_DIR/.env"
+# 2) Server .env: created only on the first deploy. The Clash of Clans API key is tied to an IP,
+#    so the server keeps its own key (made for the VPS IP); the local .env key (made for your
+#    home IP) must never overwrite it. To change the server key, edit $APP_DIR/.env on the VPS
+#    or set VPS_COC_API_TOKEN in your shell before running this script.
+if [ -n "${VPS_COC_API_TOKEN:-}" ] || ! ssh "$SERVER" "test -f $APP_DIR/.env"; then
+  TOKEN="${VPS_COC_API_TOKEN:-$(grep -E '^COC_API_TOKEN=' .env | cut -d= -f2- | tr -d '\r')}"
+  printf 'PORT=5000\nHOST=127.0.0.1\nCOC_API_TOKEN=%s\nCORS_ORIGIN=\n' "$TOKEN" |
+    ssh "$SERVER" "cat > $APP_DIR/.env && chmod 600 $APP_DIR/.env"
+else
+  echo "ℹ️  Keeping the server's .env (its API key is made for the VPS IP)"
+fi
 
 # 3) Install deps and (re)start with PM2
 ssh "$SERVER" bash -s <<EOF
