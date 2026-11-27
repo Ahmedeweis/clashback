@@ -1,4 +1,5 @@
 const { fetchData, encodeTag } = require("../utils/apiHelper");
+const { saveGroup, readRecord } = require("../utils/cwlArchive");
 
 const WARLOG_PARAMS = ["limit", "after", "before"];
 
@@ -8,10 +9,15 @@ const getClan = async (req, res) => {
 
 const getClanCWL = async (req, res) => {
     try {
-        res.json(await fetchData(`/clans/${encodeTag(req.params.tag)}/currentwar/leaguegroup`));
+        const group = await fetchData(`/clans/${encodeTag(req.params.tag)}/currentwar/leaguegroup`);
+        try { saveGroup(group); } catch (e) { console.error("CWL archive save failed:", e.message); }
+        res.json(group);
     } catch (err) {
-        if (err.status === 404) return res.status(404).json({ error: "Clan is not in CWL right now" });
-        throw err;
+        if (err.status !== 404) throw err;
+        // The API drops the group once the clan starts a regular war: serve the saved copy
+        const saved = readRecord(req.params.tag);
+        if (saved) return res.json({ ...saved.group, archived: true, archivedAt: saved.savedAt });
+        return res.status(404).json({ error: "Clan is not in CWL right now" });
     }
 };
 

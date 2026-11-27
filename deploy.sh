@@ -19,7 +19,7 @@ EOF
 
 # 1) Upload source (no node_modules, no .git, no local .env)
 ssh "$SERVER" "mkdir -p $APP_DIR"
-tar --exclude=node_modules --exclude=.git --exclude=.env -czf - . | ssh "$SERVER" "tar -xzf - -C $APP_DIR"
+tar --exclude=node_modules --exclude=.git --exclude=.env --exclude=data -czf - . | ssh "$SERVER" "tar -xzf - -C $APP_DIR"
 
 # 2) Server .env: token from local .env, listen on localhost only (Nginx in front)
 TOKEN=$(grep -E '^COC_API_TOKEN=' .env | cut -d= -f2- | tr -d '\r')

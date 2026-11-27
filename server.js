@@ -47,5 +47,24 @@ const server = app.listen(PORT, HOST, () => {
   console.log(`📚 Swagger Docs available at http://${HOST}:${PORT}/api-docs`);
 });
 
+// CWL archive job: snapshot our clans' league groups every 3 hours, so their war tags are kept
+// even if nobody opens the site before a clan starts its next regular war (see utils/cwlArchive).
+// CWL_TRACKED_CLANS: comma-separated tags (defaults to the site's clans).
+const { fetchData, encodeTag } = require("./utils/apiHelper");
+const { saveGroup } = require("./utils/cwlArchive");
+const TRACKED_CLANS = (process.env.CWL_TRACKED_CLANS ||
+  "#2PYCUY8RG,#QL92PVUC,#2QGU09G0R,#2PPCCLUQV,#YLGG2J9Y,#Q0LQV9PG").split(",").map((t) => t.trim()).filter(Boolean);
+const snapshotCWL = async () => {
+  for (const tag of TRACKED_CLANS) {
+    try {
+      saveGroup(await fetchData(`/clans/${encodeTag(tag)}/currentwar/leaguegroup`));
+    } catch (err) {
+      if (err.status !== 404) console.error(`CWL snapshot ${tag} failed:`, err.message);
+    }
+  }
+};
+setTimeout(snapshotCWL, 30_000).unref();
+setInterval(snapshotCWL, 3 * 60 * 60 * 1000).unref();
+
 process.on("SIGTERM", () => server.close(() => process.exit(0)));
 process.on("SIGINT", () => server.close(() => process.exit(0)));
