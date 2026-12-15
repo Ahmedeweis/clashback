@@ -9,6 +9,7 @@ const swaggerSpecs = require("./swagger");
 const clanRoutes = require("./routes/clanRoutes");
 const playerRoutes = require("./routes/playerRoutes");
 const warRoutes = require("./routes/warRoutes");
+const adminRoutes = require("./routes/adminRoutes");
 
 const app = express();
 app.disable("x-powered-by");
@@ -30,12 +31,18 @@ app.get("/health", (req, res) => res.json({ status: "ok" }));
 app.use("/api/clan", clanRoutes);
 app.use("/api/player", playerRoutes);
 app.use("/api/cwl", warRoutes);
+// Admin pages' data: never cached by the browser or a proxy
+app.use("/api/admin", (req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, adminRoutes);
 
 app.use((req, res) => res.status(404).json({ error: "Not found" }));
 
 // Errors thrown from controllers (Express 5 forwards async errors here)
 app.use((err, req, res, next) => {
+  if (err.type === "entity.parse.failed") return res.status(400).json({ error: "Invalid JSON" });
+  // Admin input errors (HttpError) carry a message meant for the page
+  if (err.expose && err.status) return res.status(err.status).json({ error: err.message });
   const status = err.status || (err.name === "TimeoutError" ? 504 : 500);
+  if (status >= 500) console.error(err);
   res.status(status).json({ error: "Failed to fetch data", details: err.message });
 });
 
@@ -47,19 +54,35 @@ const server = app.listen(PORT, HOST, () => {
   console.log(`📚 Swagger Docs available at http://${HOST}:${PORT}/api-docs`);
 });
 
-// CWL archive job: snapshot our clans' league groups every 3 hours, so their war tags are kept
-// even if nobody opens the site before a clan starts its next regular war (see utils/cwlArchive).
+// CWL archive job: every 3 hours, snapshot our clans' league groups and every war in them, so a
+// saved copy exists even if nobody opens the site and the API later forgets them or fails
+// (see utils/cwlArchive). Ended wars already saved are skipped (their copy is final).
 // CWL_TRACKED_CLANS: comma-separated tags (defaults to the site's clans).
 const { fetchData, encodeTag } = require("./utils/apiHelper");
-const { saveGroup } = require("./utils/cwlArchive");
+const { saveGroup, readRecord, saveWar, hasEndedWar } = require("./utils/cwlArchive");
 const TRACKED_CLANS = (process.env.CWL_TRACKED_CLANS ||
   "#2PYCUY8RG,#QL92PVUC,#2QGU09G0R,#2PPCCLUQV,#YLGG2J9Y,#Q0LQV9PG,#2LGV2CLQ2").split(",").map((t) => t.trim()).filter(Boolean);
 const snapshotCWL = async () => {
+  const warTags = new Set();
   for (const tag of TRACKED_CLANS) {
+    let group = null;
     try {
-      saveGroup(await fetchData(`/clans/${encodeTag(tag)}/currentwar/leaguegroup`));
+      group = await fetchData(`/clans/${encodeTag(tag)}/currentwar/leaguegroup`);
+      saveGroup(group);
     } catch (err) {
       if (err.status !== 404) console.error(`CWL snapshot ${tag} failed:`, err.message);
+      group = readRecord(tag)?.group; // the API dropped it: its wars may still be readable
+    }
+    for (const round of group?.rounds || []) {
+      for (const warTag of round.warTags || []) if (warTag !== "#0") warTags.add(warTag);
+    }
+  }
+  for (const warTag of warTags) {
+    if (hasEndedWar(warTag)) continue;
+    try {
+      saveWar(warTag, await fetchData(`/clanwarleagues/wars/${encodeTag(warTag)}`));
+    } catch (err) {
+      if (err.status !== 404) console.error(`CWL war snapshot ${warTag} failed:`, err.message);
     }
   }
 };

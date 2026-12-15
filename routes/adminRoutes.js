@@ -1,0 +1,53 @@
+// Admin API (/api/admin): league log and bonuses. Everything except the login needs the token.
+const express = require("express");
+const router = express.Router();
+const { login, requireAdmin, isEnabled, config } = require("../utils/auth");
+const leagues = require("../controllers/admin/leaguesController");
+const bonuses = require("../controllers/admin/bonusesController");
+const imports = require("../controllers/admin/importController");
+const { transaction, audit } = require("../utils/db");
+const { linkNames } = require("../utils/playerLinks");
+
+// The login page asks for this question (empty when admin login is not set up)
+router.get("/question", (req, res) => res.json({ enabled: isEnabled(), question: isEnabled() ? config().question : "" }));
+
+router.post("/login", (req, res) => {
+  const result = login(req.ip, req.body?.password, req.body?.answer);
+  if (result.error) {
+    if (result.retryAfterSec) res.set("Retry-After", String(result.retryAfterSec));
+    return res.status(result.status).json({ error: result.error, retryAfterSec: result.retryAfterSec });
+  }
+  res.json(result);
+});
+
+router.use(requireAdmin);
+
+router.get("/me", (req, res) => res.json({ ok: true }));
+
+router.get("/leagues", leagues.listLeagues);
+router.post("/leagues", leagues.createLeague);
+router.get("/leagues/:id", leagues.getLeague);
+router.patch("/leagues/:id", leagues.updateLeague);
+router.delete("/leagues/:id", leagues.deleteLeague);
+router.put("/leagues/:id/clans/:clanTag", leagues.upsertLeagueClan);
+router.delete("/leagues/:id/clans/:clanTag", leagues.deleteLeagueClan);
+router.post("/leagues/:id/clans/:clanTag/selections", leagues.addSelections);
+router.patch("/selections/:id", leagues.updateSelection);
+router.delete("/selections/:id", leagues.deleteSelection);
+
+router.get("/bonuses/board", bonuses.getBoard);
+router.post("/bonuses", bonuses.createBonus);
+router.patch("/bonuses/:id", bonuses.updateBonus);
+router.delete("/bonuses/:id", bonuses.deleteBonus);
+
+router.get("/players", bonuses.searchPlayers);
+// Link names without a tag (old imports) to the one known village with that name
+router.post("/players/link-names", (req, res) => {
+  const result = transaction((db) => linkNames(db));
+  audit("players.link_names", { selections: result.selections, bonuses: result.bonuses });
+  res.json(result);
+});
+
+router.post("/import/cwl-stats", imports.importCwlStats);
+
+module.exports = router;

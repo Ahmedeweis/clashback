@@ -13,10 +13,11 @@ const getClanCWL = async (req, res) => {
         try { saveGroup(group); } catch (e) { console.error("CWL archive save failed:", e.message); }
         res.json(group);
     } catch (err) {
-        if (err.status !== 404) throw err;
-        // The API drops the group once the clan starts a regular war: serve the saved copy
+        // The API drops the group once the clan starts a regular war (404), or may be failing:
+        // serve the saved copy if there is one
         const saved = readRecord(req.params.tag);
         if (saved) return res.json({ ...saved.group, archived: true, archivedAt: saved.savedAt });
+        if (err.status !== 404) throw err;
         return res.status(404).json({ error: "Clan is not in CWL right now" });
     }
 };

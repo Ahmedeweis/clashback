@@ -5,10 +5,12 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "admin:hash": "node scripts/admin-hash.js",
+    "players:sync": "node scripts/sync-players.js"
   },
   "engines": {
-    "node": ">=20.12"
+    "node": ">=22.13"
   },
   "keywords": [],
   "author": "",
