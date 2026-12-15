@@ -53,7 +53,7 @@ const server = app.listen(PORT, HOST, () => {
 const { fetchData, encodeTag } = require("./utils/apiHelper");
 const { saveGroup } = require("./utils/cwlArchive");
 const TRACKED_CLANS = (process.env.CWL_TRACKED_CLANS ||
-  "#2PYCUY8RG,#QL92PVUC,#2QGU09G0R,#2PPCCLUQV,#YLGG2J9Y,#Q0LQV9PG").split(",").map((t) => t.trim()).filter(Boolean);
+  "#2PYCUY8RG,#QL92PVUC,#2QGU09G0R,#2PPCCLUQV,#YLGG2J9Y,#Q0LQV9PG,#2LGV2CLQ2").split(",").map((t) => t.trim()).filter(Boolean);
 const snapshotCWL = async () => {
   for (const tag of TRACKED_CLANS) {
     try {
