@@ -6,7 +6,7 @@
 // Game data is read through a ClashSystem backend's public API (/api/player, /api/clan), so it also
 // works on a machine whose IP the Clash API key does not allow:
 //   node scripts/sync-players.js [--file playersWhatsapp.json] [--api http://187.126.17.246]
-// Defaults: the front end's src/data/playersWhatsapp.json, and this server (http://127.0.0.1:$PORT).
+// Defaults: data/playersWhatsapp.json (private: not in git, not in the front end), and this server (http://127.0.0.1:$PORT).
 // Safe to run again: owners are matched by number (or name), players by tag.
 try { process.loadEnvFile(); } catch {} // .env if present
 const fs = require("fs");
@@ -19,7 +19,7 @@ const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
   return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 };
-const FILE = arg("file", path.join(__dirname, "..", "..", "clashfront", "src", "data", "playersWhatsapp.json"));
+const FILE = arg("file", path.join(__dirname, "..", "data", "playersWhatsapp.json"));
 const API = arg("api", `http://127.0.0.1:${process.env.PORT || 5000}`).replace(/\/$/, "");
 const CLANS = (process.env.CWL_TRACKED_CLANS ||
   "#2PYCUY8RG,#QL92PVUC,#2QGU09G0R,#2PPCCLUQV,#YLGG2J9Y,#Q0LQV9PG,#2LGV2CLQ2").split(",").map((t) => t.trim()).filter(Boolean);

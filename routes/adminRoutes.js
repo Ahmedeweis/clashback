@@ -6,7 +6,7 @@ const leagues = require("../controllers/admin/leaguesController");
 const bonuses = require("../controllers/admin/bonusesController");
 const rotation = require("../controllers/admin/rotationController");
 const imports = require("../controllers/admin/importController");
-const { transaction, audit } = require("../utils/db");
+const { getDb, transaction, audit } = require("../utils/db");
 const { linkNames } = require("../utils/playerLinks");
 
 // The login page asks for this question (empty when admin login is not set up)
@@ -47,6 +47,11 @@ router.delete("/rotation", rotation.resetRotation);
 router.post("/rotation/members", rotation.addMembers);
 router.delete("/rotation/members/:tag", rotation.removeMember);
 router.post("/rotation/link", rotation.linkOwner);
+
+// Village tag → its owner's name and WhatsApp, for the exports (never sent without a login)
+router.get("/owners", (req, res) => res.json(Object.fromEntries(getDb().prepare(
+  "SELECT p.tag, o.name, TRIM(o.whatsapp) AS whatsapp FROM players p JOIN owners o ON o.id = p.owner_id",
+).all().map(({ tag, ...owner }) => [tag, owner]))));
 
 router.get("/players", bonuses.searchPlayers);
 // Link names without a tag (old imports) to the one known village with that name

@@ -1,26 +1,35 @@
 // Bonus rotation: who is next for a bonus, per person (see utils/bonusRotation). Advice only:
 // giving and removing a bonus goes through the same /bonuses endpoints as the bonus board.
 const { getDb, transaction, audit } = require("../../utils/db");
-const { HttpError, normTag, optionalInt, requireInt } = require("./helpers");
+const { HttpError, normTag, requireText, optionalInt, requireInt, upsertPlayer } = require("./helpers");
 const { loadData, buildRotation, baseToJoin, personKey } = require("../../utils/bonusRotation");
 
 const requireStarted = (db) => {
   if (!db.prepare("SELECT 1 FROM rotation_settings WHERE id = 1").get()) throw new HttpError(409, "Rotation has not started");
 };
 
-const readTags = (body) => {
-  const tags = Array.isArray(body.tags) ? [...new Set(body.tags.map((t) => normTag(t, "player tag")).filter(Boolean))] : [];
-  if (!tags.length || tags.length > 100) throw new HttpError(400, "Send 1 to 100 players");
-  return tags;
+// { players: [{ tag, name?, th? }] }: with a name (read from the game) the player is saved first,
+// so someone who never played one of our leagues can join too
+const readPlayers = (body) => {
+  const list = Array.isArray(body.players) ? body.players : [];
+  if (!list.length || list.length > 200) throw new HttpError(400, "Send 1 to 200 players");
+  const byTag = new Map();
+  for (const p of list) {
+    const tag = normTag(p?.tag, "player tag");
+    if (!tag) throw new HttpError(400, "Invalid player tag");
+    byTag.set(tag, { tag, name: p.name ? requireText(p.name, "Player name") : null, th: optionalInt(p.th, "TH", 1, 30) });
+  }
+  return [...byTag.values()];
 };
 
 /** Put villages in the pool (new, or coming back), level with the people already playing. */
-function joinPool(db, tags) {
+function joinPool(db, newPlayers) {
+  for (const p of newPlayers) if (p.name) upsertPlayer(db, p.tag, p.name, p.th);
   const data = loadData(db);
   const { level, people, leagues } = buildRotation(data);
   const counted = new Set(leagues.map((l) => l.id));
   const players = new Map(data.players.map((p) => [p.tag, p]));
-  for (const tag of tags) {
+  for (const { tag } of newPlayers) {
     if (!players.has(tag)) throw new HttpError(404, `Player ${tag} not found`);
     const key = personKey(tag, players.get(tag));
     const person = people.find((p) => p.key === key);
@@ -33,36 +42,37 @@ function joinPool(db, tags) {
   }
 }
 
-// GET /rotation?league_id=  — the rotation, plus the last league's players to start the pool from
+// GET /rotation?league_id=  — the rotation. Before the start: the last league's players as a first
+// list, and the owner of every known village (to count people while choosing)
 const getRotation = (req, res) => {
   const data = loadData(getDb());
   const rotation = buildRotation(data, optionalInt(req.query.league_id, "league", 1, Number.MAX_SAFE_INTEGER));
   const last = data.leagues[data.leagues.length - 1];
-  if (!rotation.settings && last) {
+  if (!rotation.settings) {
     const players = new Map(data.players.map((p) => [p.tag, p]));
     rotation.setup = {
-      last_league: last,
-      players: data.selections.filter((s) => s.league_id === last.id && s.player_tag).map((s) => ({
-        tag: s.player_tag, name: players.get(s.player_tag)?.name || s.player_name, clan_tag: s.clan_tag,
-        person: personKey(s.player_tag, players.get(s.player_tag)), owner_name: players.get(s.player_tag)?.owner_name || null,
-      })),
+      last_league: last || null,
+      players: data.selections.filter((s) => s.league_id === last?.id && s.player_tag)
+        .map((s) => ({ tag: s.player_tag, name: players.get(s.player_tag)?.name || s.player_name, clan_tag: s.clan_tag })),
+      owners: Object.fromEntries(data.players.filter((p) => p.owner_id)
+        .map((p) => [p.tag, { person: personKey(p.tag, p), name: p.owner_name }])),
     };
   }
   res.json(rotation);
 };
 
-// POST /rotation  { year, month, part?, tags }  — start counting from that league, everyone at 0
+// POST /rotation  { year, month, part?, players }  — start counting from that league, everyone at 0
 const startRotation = (req, res) => {
   const year = requireInt(req.body.year, "year", 2012, 2100);
   const month = requireInt(req.body.month, "month", 1, 12);
   const part = optionalInt(req.body.part, "part", 1, 3) || 1;
-  const tags = readTags(req.body);
+  const players = readPlayers(req.body);
   transaction((db) => {
     if (db.prepare("SELECT 1 FROM rotation_settings WHERE id = 1").get()) throw new HttpError(409, "Rotation already started");
     db.prepare("INSERT INTO rotation_settings (id, start_year, start_month, start_part) VALUES (1, ?, ?, ?)").run(year, month, part);
-    joinPool(db, tags);
+    joinPool(db, players);
   });
-  audit("rotation.start", { year, month, part, players: tags.length });
+  audit("rotation.start", { year, month, part, players: players.length });
   res.status(201).json({ ok: true });
 };
 
@@ -73,15 +83,15 @@ const resetRotation = (req, res) => {
   res.status(204).end();
 };
 
-// POST /rotation/members  { tags }  — new players, or players coming back
+// POST /rotation/members  { players }  — new players, or players coming back
 const addMembers = (req, res) => {
-  const tags = readTags(req.body);
+  const players = readPlayers(req.body);
   transaction((db) => {
     requireStarted(db);
-    joinPool(db, tags);
+    joinPool(db, players);
   });
-  audit("rotation.join", { tags });
-  res.status(201).json({ added: tags.length });
+  audit("rotation.join", { tags: players.map((p) => p.tag) });
+  res.status(201).json({ added: players.length });
 };
 
 // DELETE /rotation/members/:tag — the player left: out of the rotation, history kept
