@@ -10,6 +10,7 @@ const clanRoutes = require("./routes/clanRoutes");
 const playerRoutes = require("./routes/playerRoutes");
 const warRoutes = require("./routes/warRoutes");
 const adminRoutes = require("./routes/adminRoutes");
+const leagueLogRoutes = require("./routes/leagueLogRoutes");
 
 const app = express();
 app.disable("x-powered-by");
@@ -31,6 +32,7 @@ app.get("/health", (req, res) => res.json({ status: "ok" }));
 app.use("/api/clan", clanRoutes);
 app.use("/api/player", playerRoutes);
 app.use("/api/cwl", warRoutes);
+app.use("/api/league-log", leagueLogRoutes);
 // Admin pages' data: never cached by the browser or a proxy
 app.use("/api/admin", (req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, adminRoutes);
 
