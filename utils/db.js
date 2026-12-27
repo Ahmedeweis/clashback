@@ -123,6 +123,24 @@ const MIGRATIONS = [
   CREATE UNIQUE INDEX bonuses_one_per_league_tag ON bonuses (league_id, player_tag) WHERE player_tag IS NOT NULL;
   CREATE UNIQUE INDEX bonuses_one_per_league_name ON bonuses (league_id, LOWER(TRIM(player_name))) WHERE player_tag IS NULL;
   `,
+  // 4: bonus rotation (utils/bonusRotation): the league it starts from, and the villages in it.
+  // Counts are not stored: they come from the bonuses table. base = credit given on joining late.
+  `
+  CREATE TABLE rotation_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    start_year INTEGER NOT NULL,
+    start_month INTEGER NOT NULL CHECK (start_month BETWEEN 1 AND 12),
+    start_part INTEGER NOT NULL DEFAULT 1 CHECK (start_part BETWEEN 1 AND 3),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE rotation_members (
+    player_tag TEXT PRIMARY KEY REFERENCES players(tag) ON DELETE CASCADE,
+    base INTEGER NOT NULL DEFAULT 0 CHECK (base >= 0),
+    active INTEGER NOT NULL DEFAULT 1,
+    joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    left_at TEXT
+  );
+  `,
 ];
 
 let db = null;

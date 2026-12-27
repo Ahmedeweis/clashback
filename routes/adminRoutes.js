@@ -4,6 +4,7 @@ const router = express.Router();
 const { login, requireAdmin, isEnabled, config } = require("../utils/auth");
 const leagues = require("../controllers/admin/leaguesController");
 const bonuses = require("../controllers/admin/bonusesController");
+const rotation = require("../controllers/admin/rotationController");
 const imports = require("../controllers/admin/importController");
 const { transaction, audit } = require("../utils/db");
 const { linkNames } = require("../utils/playerLinks");
@@ -39,6 +40,13 @@ router.get("/bonuses/board", bonuses.getBoard);
 router.post("/bonuses", bonuses.createBonus);
 router.patch("/bonuses/:id", bonuses.updateBonus);
 router.delete("/bonuses/:id", bonuses.deleteBonus);
+
+router.get("/rotation", rotation.getRotation);
+router.post("/rotation", rotation.startRotation);
+router.delete("/rotation", rotation.resetRotation);
+router.post("/rotation/members", rotation.addMembers);
+router.delete("/rotation/members/:tag", rotation.removeMember);
+router.post("/rotation/link", rotation.linkOwner);
 
 router.get("/players", bonuses.searchPlayers);
 // Link names without a tag (old imports) to the one known village with that name
