@@ -141,6 +141,12 @@ const MIGRATIONS = [
     left_at TEXT
   );
   `,
+  // 5: rotation in rounds of 0 and 1: the league (year*10000 + month*100 + part) a village entered
+  // or left in, 0 = before the first counted one. base is now the count it entered with (0 or 1).
+  `
+  ALTER TABLE rotation_members ADD COLUMN entry_order INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE rotation_members ADD COLUMN left_order INTEGER;
+  `,
 ];
 
 let db = null;

@@ -2,7 +2,7 @@
 // giving and removing a bonus goes through the same /bonuses endpoints as the bonus board.
 const { getDb, transaction, audit } = require("../../utils/db");
 const { HttpError, normTag, requireText, optionalInt, requireInt, upsertPlayer } = require("./helpers");
-const { loadData, buildRotation, baseToJoin, personKey } = require("../../utils/bonusRotation");
+const { loadData, buildRotation, currentOrder, personKey } = require("../../utils/bonusRotation");
 
 const requireStarted = (db) => {
   if (!db.prepare("SELECT 1 FROM rotation_settings WHERE id = 1").get()) throw new HttpError(409, "Rotation has not started");
@@ -22,23 +22,34 @@ const readPlayers = (body) => {
   return [...byTag.values()];
 };
 
-/** Put villages in the pool (new, or coming back), level with the people already playing. */
-function joinPool(db, newPlayers) {
+/**
+ * Put villages in the pool. Someone new, or coming back, enters at 1 (their turn is in the next
+ * round). At the start (fresh), and before the first counted league, everyone enters at 0.
+ */
+function joinPool(db, newPlayers, fresh = false) {
   for (const p of newPlayers) if (p.name) upsertPlayer(db, p.tag, p.name, p.th);
   const data = loadData(db);
-  const { level, people, leagues } = buildRotation(data);
-  const counted = new Set(leagues.map((l) => l.id));
+  const now = fresh ? 0 : currentOrder(data);
+  const league = data.leagues.find((l) => l.year * 10000 + l.month * 100 + l.part === now);
   const players = new Map(data.players.map((p) => [p.tag, p]));
+  const keyOf = (tag) => personKey(tag, players.get(tag));
   for (const { tag } of newPlayers) {
     if (!players.has(tag)) throw new HttpError(404, `Player ${tag} not found`);
-    const key = personKey(tag, players.get(tag));
-    const person = people.find((p) => p.key === key);
-    // Another village of someone already in the rotation shares that person's count
-    const earned = data.bonuses.filter((b) => b.player_tag && counted.has(b.league_id)
-      && personKey(b.player_tag, players.get(b.player_tag)) === key).length;
-    const base = person?.active ? 0 : Math.max(person?.base || 0, baseToJoin(level, earned));
-    db.prepare(`INSERT INTO rotation_members (player_tag, base) VALUES (?, ?)
-      ON CONFLICT (player_tag) DO UPDATE SET active = 1, left_at = NULL, base = MAX(base, excluded.base)`).run(tag, base);
+    const key = keyOf(tag);
+    const old = data.members.find((m) => m.player_tag === tag);
+    if (old?.active) continue;
+    // Another village of someone already in shares their count; leaving and coming back within
+    // the same league changes nothing
+    const same = data.members.find((m) => m.active && keyOf(m.player_tag) === key)
+      || (old && old.left_order === now ? old : null);
+    const earned = data.bonuses.some((b) => b.league_id === league?.id && b.player_tag && keyOf(b.player_tag) === key);
+    const base = same ? same.base : Number(Boolean(league) && !earned); // a bonus in this league is their 1
+    const entry = same ? same.entry_order : now;
+    db.prepare(`INSERT INTO rotation_members (player_tag, base, entry_order) VALUES (?, ?, ?)
+      ON CONFLICT (player_tag) DO UPDATE SET active = 1, left_at = NULL, left_order = NULL,
+        base = excluded.base, entry_order = excluded.entry_order`).run(tag, base, entry);
+    data.members = data.members.filter((m) => m !== old)
+      .concat({ player_tag: tag, base, entry_order: entry, active: 1, left_order: null });
   }
 }
 
@@ -70,7 +81,7 @@ const startRotation = (req, res) => {
   transaction((db) => {
     if (db.prepare("SELECT 1 FROM rotation_settings WHERE id = 1").get()) throw new HttpError(409, "Rotation already started");
     db.prepare("INSERT INTO rotation_settings (id, start_year, start_month, start_part) VALUES (1, ?, ?, ?)").run(year, month, part);
-    joinPool(db, players);
+    joinPool(db, players, true);
   });
   audit("rotation.start", { year, month, part, players: players.length });
   res.status(201).json({ ok: true });
@@ -97,7 +108,9 @@ const addMembers = (req, res) => {
 // DELETE /rotation/members/:tag — the player left: out of the rotation, history kept
 const removeMember = (req, res) => {
   const tag = normTag(req.params.tag, "player tag");
-  const { changes } = getDb().prepare("UPDATE rotation_members SET active = 0, left_at = CURRENT_TIMESTAMP WHERE player_tag = ?").run(tag);
+  const db = getDb();
+  const { changes } = db.prepare(`UPDATE rotation_members SET active = 0, left_at = CURRENT_TIMESTAMP, left_order = ?
+    WHERE player_tag = ?`).run(currentOrder(loadData(db)), tag);
   if (!changes) throw new HttpError(404, "Player not found");
   audit("rotation.leave", { tag });
   res.status(204).end();

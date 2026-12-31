@@ -1,13 +1,15 @@
-// Bonus rotation ("دور البونص"): everyone in the pool should end up with the same number of
-// bonuses. It only advises; bonuses are still recorded by hand in the bonuses table, and every
-// count here is computed from that table, so the bonus board and the rotation never disagree.
+// Bonus rotation ("دور البونص"): rounds of 0 and 1. Everyone starts a round at 0, a bonus in any
+// clan makes it 1, and the people at 0 go first. It only advises; bonuses are still recorded by
+// hand in the bonuses table, and the round is replayed from that table league by league, so the
+// bonus board and the rotation never disagree.
 //
-// - The count is per person: all villages of one owner share it (a village with no owner is its
+// - The mark is per person: all villages of one owner share it (a village with no owner is its
 //   own person).
-// - Only leagues from the chosen start on are counted. There is no reset: the lowest count goes
-//   first, so a bonus given early in a new round is not forgotten.
-// - base: the credit a person starts with when joining late or coming back, so that they start
-//   level with the others instead of collecting every bonus they were not there for.
+// - A new round opens at the start of a league when everyone playing in it is already at 1:
+//   every 1 goes back to 0. Someone resting at 0 keeps their 0 and does not hold the round back.
+// - A second bonus in the same round is kept as 2 (shown as 1), so that person is still at 1 in
+//   the next round.
+// - Someone new (or coming back) enters at 1: they wait for the next round.
 
 const leagueOrder = (l) => l.year * 10000 + l.month * 100 + l.part;
 const personKey = (tag, player) => (player?.owner_id ? `o${player.owner_id}` : tag);
@@ -80,6 +82,39 @@ function suggest(people, free) {
   return picks;
 }
 
+/**
+ * Replay the leagues (oldest first) to get each person's count in the current round; sets
+ * person.count and returns the round's number.
+ */
+function replayRounds(people, leagues, selections, keyOf) {
+  let round = 1;
+  for (const p of people.values()) {
+    // When the person entered: their villages in the rotation agree, or the earliest one counts
+    const current = p.members.some((m) => m.active) ? p.members.filter((m) => m.active) : p.members;
+    const first = current.reduce((a, b) => (b.entry_order < a.entry_order ? b : a));
+    p.entry = first.entry_order;
+    p.count = first.base;
+    p.left = p.active ? Infinity : Math.max(...p.members.map((m) => m.left_order || 0));
+  }
+  for (const league of leagues) {
+    const at = leagueOrder(league);
+    const inLeague = new Set(selections.filter((s) => s.league_id === league.id && s.player_tag).map((s) => keyOf(s.player_tag)));
+    // No players recorded for the league: everyone in the rotation counts as playing.
+    // Those entering in this league are not part of the round that may end here
+    const before = [...people.values()].filter((p) => p.entry < at);
+    const holding = before.filter((p) => at < p.left && (!inLeague.size || inLeague.has(p.key)));
+    while (holding.length && holding.every((p) => p.count > 0)) {
+      for (const p of before) p.count = Math.max(0, p.count - 1);
+      round++;
+    }
+    for (const p of people.values()) {
+      if (p.entry <= at) p.count += p.bonuses.filter((b) => b.league_id === league.id).length;
+    }
+  }
+  for (const p of people.values()) { delete p.entry; delete p.left; }
+  return round;
+}
+
 /** The whole rotation as seen in one league (default: the newest counted league). */
 function buildRotation(data, leagueId) {
   const { settings, members, leagues, selections, bonuses } = data;
@@ -98,11 +133,11 @@ function buildRotation(data, leagueId) {
     if (!people.has(key)) {
       people.set(key, {
         key, owner_id: p?.owner_id || null, name: p?.owner_name || p?.name || m.player_tag,
-        base: 0, active: false, villages: [], bonuses: [], total: 0, before: 0, waited: 0, last_label: null,
+        active: false, villages: [], members: [], bonuses: [], count: 0, waited: 0, last_label: null,
       });
     }
     const person = people.get(key);
-    person.base = Math.max(person.base, m.base);
+    person.members.push(m);
     person.active ||= Boolean(m.active);
     person.villages.push({ tag: m.player_tag, name: p?.name || m.player_tag, th: p?.th ?? null, active: Boolean(m.active), clan: null });
   }
@@ -115,9 +150,8 @@ function buildRotation(data, leagueId) {
     if (!person) continue;
     const at = order.get(b.league_id);
     if (at < now && at > (lastBonus.get(person.key)?.at || 0)) lastBonus.set(person.key, { at, id: b.league_id });
-    if (!countedIds.has(b.league_id)) continue;
+    if (!countedIds.has(b.league_id) || at > now) continue;
     person.bonuses.push({ id: b.id, league_id: b.league_id, clan_tag: b.clan_tag, tag: b.player_tag });
-    if (at < now) person.before++;
   }
   const played = new Map(); // person → leagues played since the last bonus, before this league
   for (const s of selections) {
@@ -134,22 +168,17 @@ function buildRotation(data, leagueId) {
     }
   }
   for (const p of people.values()) {
-    p.total = p.base + p.bonuses.length;
-    p.before += p.base;
     p.waited = played.get(p.key)?.size || 0;
     p.last_label = leagues.find((l) => l.id === lastBonus.get(p.key)?.id)?.label || null;
     p.playing = p.active && p.villages.some((v) => v.active && v.clan);
   }
 
-  // The level everyone is brought up to: the lowest count among those playing. Someone resting
-  // keeps their place but does not hold the round back for the others.
-  const active = [...people.values()].filter((p) => p.active);
-  const playing = active.filter((p) => p.playing);
-  const reference = playing.length ? playing : active;
-  const level = reference.length ? Math.min(...reference.map((p) => p.total)) : 0;
+  const playing = [...people.values()].filter((p) => p.playing);
+  const round = replayRounds(people, counted.filter((l) => order.get(l.id) <= now), selections, keyOf);
+  for (const p of people.values()) delete p.members;
 
   const result = {
-    settings, leagues: counted, league, level, people: [...people.values()],
+    settings, leagues: counted, league, round, people: [...people.values()],
     clans: [], swaps: [], newcomers: [], untagged_players: [], untagged_bonuses: [],
   };
   result.untagged_bonuses = bonuses.filter((b) => !b.player_tag && countedIds.has(b.league_id))
@@ -162,6 +191,11 @@ function buildRotation(data, leagueId) {
     const row = { selection_id: s.id, tag: s.player_tag, name: s.player_name, clan_tag: s.clan_tag };
     if (!s.player_tag) result.untagged_players.push(row);
     else if (!inPool.has(s.player_tag)) result.newcomers.push(row);
+  }
+  // A bonus given on the bonus board to someone who is neither in the pool nor in the league's list
+  for (const b of bonuses.filter((x) => x.league_id === league.id && x.player_tag)) {
+    if (inPool.has(b.player_tag) || result.newcomers.some((n) => n.tag === b.player_tag)) continue;
+    result.newcomers.push({ selection_id: null, tag: b.player_tag, name: b.player_name, clan_tag: b.clan_tag });
   }
 
   // Suggestions for the bonuses not given yet
@@ -178,7 +212,7 @@ function buildRotation(data, leagueId) {
   }
   const candidates = playing.map((p) => ({
     key: p.key,
-    count: p.before + p.bonuses.filter((b) => b.league_id === league.id).length,
+    count: p.count,
     waited: p.bonuses.some((b) => b.league_id === league.id) ? 0 : p.waited,
     villages: p.villages.filter((v) => v.active && v.clan && !givenTags.has(v.tag)).map((v) => ({ tag: v.tag, clan: v.clan })),
   }));
@@ -199,7 +233,10 @@ function buildRotation(data, leagueId) {
   return result;
 }
 
-/** The base that puts a person who earned `earned` counted bonuses level with the others now. */
-const baseToJoin = (level, earned) => Math.max(0, level - earned);
+/** The newest counted league's order (0: none yet). Entering and leaving are dated by it. */
+const currentOrder = (data) => {
+  const counted = countedLeagues(data);
+  return counted.length ? leagueOrder(counted[counted.length - 1]) : 0;
+};
 
-module.exports = { loadData, buildRotation, suggest, baseToJoin, personKey };
+module.exports = { loadData, buildRotation, suggest, currentOrder, personKey };
