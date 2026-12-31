@@ -59,4 +59,26 @@ const getBoard = (req, res) => {
   });
 };
 
-module.exports = { listLeagues, getLeague, getBoard };
+// GET /summary — every player's totals in every league, for the players' summary over a period.
+// played: wars the player was in, null for old leagues saved as totals only.
+const getSummary = (req, res) => {
+  const db = getDb();
+  const rows = db.prepare(`
+    SELECT s.league_id, s.clan_tag, s.player_tag, COALESCE(p.name, s.player_name) AS name, COALESCE(p.th, s.th) AS th,
+      st.atk_stars, st.atk_pct, st.def_stars, st.def_pct, st.per_war
+    FROM selections s
+      LEFT JOIN player_league_stats st ON st.selection_id = s.id
+      LEFT JOIN players p ON p.tag = s.player_tag
+  `).all().map(({ per_war: perWar, ...row }) => {
+    const wars = perWar ? JSON.parse(perWar) : [];
+    return { ...row, played: wars.length ? wars.filter((w) => w.atk || w.def).length : null };
+  });
+  res.json({
+    leagues: db.prepare(`SELECT ${LEAGUE} FROM leagues ORDER BY year, month, part`).all(),
+    rows,
+    bonuses: db.prepare(`SELECT b.league_id, b.clan_tag, b.player_tag, COALESCE(p.name, b.player_name) AS name, p.th
+      FROM bonuses b LEFT JOIN players p ON p.tag = b.player_tag`).all(),
+  });
+};
+
+module.exports = { listLeagues, getLeague, getBoard, getSummary };

@@ -6,6 +6,7 @@ const leagues = require("../controllers/admin/leaguesController");
 const bonuses = require("../controllers/admin/bonusesController");
 const rotation = require("../controllers/admin/rotationController");
 const imports = require("../controllers/admin/importController");
+const { saveDistribution } = require("../controllers/admin/distributionController");
 const { getDb, transaction, audit } = require("../utils/db");
 const { linkNames } = require("../utils/playerLinks");
 
@@ -35,6 +36,8 @@ router.delete("/leagues/:id/clans/:clanTag", leagues.deleteLeagueClan);
 router.post("/leagues/:id/clans/:clanTag/selections", leagues.addSelections);
 router.patch("/selections/:id", leagues.updateSelection);
 router.delete("/selections/:id", leagues.deleteSelection);
+
+router.post("/distribution", saveDistribution);
 
 router.get("/bonuses/board", bonuses.getBoard);
 router.post("/bonuses", bonuses.createBonus);
